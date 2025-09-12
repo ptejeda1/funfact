@@ -4,11 +4,31 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
 
   try {
-    const r = await fetch('https://uselessfacts.jsph.pl/api/v2/facts/random?language=en');
-    if (!r.ok) throw new Error('Failed fetching random fact');
-    const json = await r.json();
+    const raw = (req.query.exclude || '').trim();
+    const exclude = new Set(
+      raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : []
+    );
 
-    // async log insert
+    const fetchRandomOnce = async () => {
+      const r = await fetch('https://uselessfacts.jsph.pl/api/v2/facts/random?language=en', { cache: 'no-store' });
+      if (!r.ok) throw new Error('Failed fetching random fact');
+      return r.json(); // { id?, text, source, permalink, language }
+    };
+
+    let json = null;
+    const MAX_TRIES = 6; // generous, but prevents loops
+    for (let i = 0; i < MAX_TRIES; i++) {
+      const candidate = await fetchRandomOnce();
+      const text = (candidate?.text || '').trim();
+      if (!exclude.has(text)) {
+        json = candidate;
+        break;
+      }
+    }
+    // Fallback: if we somehow never got a new one, just use the last candidate
+    if (!json) json = await fetchRandomOnce();
+
+    // async log insert (don’t block the response)
     (async () => {
       try {
         const supabase = supabaseServer();
